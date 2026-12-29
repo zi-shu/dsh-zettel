@@ -1,0 +1,39 @@
+{
+  "name": "local-zettel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "description": "dsh-go 原生记忆面板：查看 dsh-zettel 状态并触发整理。",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.3 || ^0.3.0-rc.2"
+  },
+  "dshGo": {
+    "v": 1,
+    "title": { "zh": "记忆", "en": "Memory" },
+    "icon": "book",
+    "contributes": {
+      "panels": [
+        {
+          "id": "memory",
+          "title": { "zh": "记忆", "en": "Memory" },
+          "icon": "book",
+          "placement": ["session.tab", "features"]
+        }
+      ],
+      "composer.strip": [
+        {
+          "id": "memory-status",
+          "icon": "book",
+          "text": { "zh": "记忆", "en": "Memory" },
+          "panel": "memory"
+        }
+      ]
+    }
+  }
+}

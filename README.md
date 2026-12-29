@@ -1,8 +1,8 @@
 # 卡片盒 dsh-zettel —— 移植自Rikkahub 适用于 DSH 的本地 Markdown 记忆库
 
-本地 Markdown 记忆库插件。每个会话开始时注入一份记忆清单，模型按需读条目；写入口径只在用户明确要求时触发；整库积累由侧栏「记忆」页手动整理。
+本地 Markdown 记忆库插件。每个会话开始时注入一份记忆清单与读写规则；模型用 `zettel_read`、`zettel_write` 按需读改条目；写入口径只在用户明确要求时触发；整库积累可由侧栏「记忆」页、dsh-go 原生面板或 `zettel_consolidate` 工具手动整理。
 
-编写时间：2026-12-10；v1.0.1 修复：2026-12-11（DSH 0.2.3-alpha.3 起供应商目录改到 `modelController.catalog()`）；v1.1.0：2026-12-13（按轮增量、全库正文判重、思考强度）；改名：2026-12-13；v1.2.0：2026-12-29（兼容 DSH 0.3.0-rc.2）
+编写时间：2026-12-10；v1.0.1 修复：2026-12-11（DSH 0.2.3-alpha.3 起供应商目录改到 `modelController.catalog()`）；v1.1.0：2026-12-13（按轮增量、全库正文判重、思考强度）；改名：2026-12-13；v1.2.0：2026-12-29（兼容 DSH 0.3.0-rc.2）；v1.3.0：2026-12-29（记忆工具、服务与 dsh-go 原生面板）
 
 名字取自卡片盒（Zettelkasten）：一个事实一张卡，注入的清单就是卡片目录。机制与 RikkaHub 的记忆功能同源，出处在文末注明。
 
@@ -14,12 +14,13 @@
 - 安装包：从 [Releases](https://github.com/zi-shu/dsh-zettel/releases) 下载最新的 `.tgz`，用它的绝对路径或 HTTPS 地址安装。资产页面列出该包的字节数与 SHA-256。
 - 本地目录：把本仓库放进 profile 依赖，`"dsh-zettel": "link:<仓库路径>"`，再把 `dsh-zettel` 加进 `dsh.profile.bundles`。
 
-装上后侧栏出现「记忆」图标；库默认建在 `$DSH_HOME/memory`，改名不动这个路径，已有条目不用迁移。许可证为 AGPL-3.0。
+装上后 Web 侧栏出现「记忆」图标；dsh-go 里另装 `dsh-go-plugin/` 后有原生「记忆」面板和输入框上方的入口（见下文「dsh-go」）。库默认建在 `$DSH_HOME/memory`，改名不动这个路径，已有条目不用迁移。许可证为 AGPL-3.0。
 
 ## 兼容性
 
 | 插件 | DSH | 整理模型下拉 |
 |---|---|---|
+| v1.3.0 | `0.3.0-rc.2`（实测）；新增模型工具与 `zettelMemory` 服务；dsh-go 原生面板需要 `dsh-go-plugin/` | 同 v1.1.0 |
 | v1.2.0 | `0.3.0-rc.2`（加载验证）；功能同 v1.1.0；保留 0.2.3 系列 | 同 v1.1.0 |
 | v1.1.0 | 同 v1.0.1；思考强度依赖目录里的 `reasoning`，缺这个字段时只显示「跟随模型默认」 | 同 v1.0.1 |
 | v1.0.1 | `0.2.3-alpha.4`（实测）；`0.2.3-alpha.3` 走新接口、更早版本走旧接口兜底（这两段未在真机实测，旧接口分支有单测） | 优先 `modelController.catalog()`，缺该服务时退回 `sessionController.modelCatalog()` |
@@ -29,16 +30,16 @@
 
 DSH `0.2.3-alpha.3` 把供应商目录从会话控制器搬到设置控制器（Remote 命名空间 `session.modelCatalog` → `models.catalog`）。升级 DSH 后如果下拉变空、页面提示「读不到供应商目录」，就是撞上这次迁移，换 v1.0.1。
 
-DSH `0.3.0-rc.2` 仍提供本插件使用的宿主接口（`agent/pre-step`、`sessionQuery`、`llm.prepareCall`、`modelController.catalog`、`webServer`）；v1.2.0 只放宽 `engines.dsh` 并做回归验证，功能代码与 v1.1.0 相同。
+DSH `0.3.0-rc.2` 仍提供本插件使用的宿主接口（`agent/pre-step`、`sessionQuery`、`llm.prepareCall`、`modelController.catalog`、`webServer`）；v1.2.0 只放宽 `engines.dsh` 并做回归验证。v1.3.0 在同一版本上新增模型工具与原生面板服务。
 
 ## 它做什么
 
 - **注入**：每个会话第一次请求前，把一段带预算的记忆块作为合成用户消息放进上下文（`source.kind = 'memory'`）。内容依次是 `profile.md`、`preferences.md`、条目路径清单、整理状态行、读取规则、写入规则。
 - **增量补发**：注入块里记着当时清单的路径集合（放在消息的 `source.paths` 里）。之后每一步都比对一次目录（只 `readdir`，不 `stat`）；目录里出现新条目时，补发一条只列新路径的 `<memory_update>`，插在用户消息之后。插在末尾，前面的消息逐字节不变，所以提示词缓存前缀不受影响。没有新条目就什么都不发。
 - 之所以要增量：设计文档 §13 的「注入一次不刷新」会让本会话中途整理出来的条目看不见（实测过：会话开始时库是空的，整理后新条目一直不可见）。增量只补新增，不重发整块。
-- **读取**：清单只给路径，模型用现成的 `read` 工具按需读条目，一次最多读 3 个。
-- **写入**：只有用户明确说记住、存一下、改一下、忘掉，或说「以后都这样」时才写。固定五步（列类目 → 找最接近的类目 → 没有才新建 → 找同名条目追加或新建 → 查大小超 8 KB 就拆），规则写在注入块里，不新增工具。
-- **整理**：侧栏「记忆」页点「记忆整理」，补齐各会话水位之后的新轮次，再跑全库维护（合并同义条目、改名、拆分超限条目、删空类目），结果写进 `.log`。
+- **读取**：清单只给路径，模型用 `zettel_read` 按需读条目，一次最多读 3 个；`zettel_status` 可随时取最新目录、整理状态和模型路由。
+- **写入**：只有用户明确说记住、存一下、改一下、忘掉，或说「以后都这样」时才写。固定五步（列类目 → 找最接近的类目 → 没有才新建 → 找同名条目追加或新建 → 查大小超 8 KB 就拆），规则写在注入块里。写入走 `zettel_write` 的 append/write/str_replace/delete/rename 动作，路径、大小和敏感信息校验与整理共用；不依赖模型的内置文件工具，所以在 dsh-go 的 workspace-write 下也能写 `$DSH_HOME/memory`。
+- **整理**：侧栏「记忆」页点「记忆整理」，dsh-go 原生面板点「记忆整理」，或让模型调用 `zettel_consolidate`；补齐各会话水位之后的新轮次，再跑全库维护（合并同义条目、改名、拆分超限条目、删空类目），结果写进 `.log`。
   - 按用户消息切成轮，从**最早的待整理轮**开始，最多取「每会话轮数」；单条用户消息截 8000 字符、助手回复截 2000 字符，另带 6 条最近上下文（只用于理解，不提取）。
   - 水位只推进到**实际交给模型的那一轮用户消息**。积压超过一轮能处理的量时，剩下的留到下次，不会像旧版那样直接推到会话末尾。
   - 每次调用把全库正文（profile、preferences、所有条目）一起发给模型，模型看得到已有行，直接判断是否记过；改写用 `str_replace` 精确替换，`write` 不带 `overwrite` 时按追加合并、绝不静默删旧行。
@@ -82,7 +83,13 @@ $DSH_HOME/memory/
 
 ### dsh-go
 
-dsh-go 的对话界面是 Flutter 原生界面，不渲染 Harness Web 客户端插槽；侧栏「记忆」页和「记忆整理」按钮只出现在 Web UI。dsh-go 中宿主侧的会话注入仍然有效，需要整理时请通过 Harness Web UI 的记忆页或插件接口。`记忆管理` 依赖 `xdg-open`，在 Android 上可能无效。
+Web 侧栏「记忆」页属于 Harness Web 客户端插槽，dsh-go 的 Flutter 原生界面不渲染它。要用 App 对话框里的原生入口，安装本仓库的 `dsh-go-plugin/`（包名 `local-zettel`）：
+
+1. 把 `dsh-go-plugin/` 复制到 `$DSH_HOME/dsh-go/plugins/local-zettel`（或保持仓库里的目录并用 `link:` 安装）。
+2. 在 dsh-go 的主机环境里运行 `dsh plugin --profile web add "$DSH_HOME/dsh-go/plugins/local-zettel"`。
+3. 重启 dsh-go 引擎（或让插件管理器重载）。面板出现在「对话详情 → 插件」和「全部功能」，输入框上方还有一个「记忆」入口。
+
+原生面板显示启用状态、条目数、类目、上次整理结果、条目预览和最近记录；按钮可触发「记忆整理」「取消整理」「刷新」。大整理需要再点一次确认。完整设置仍在 Web 记忆页。面板通过 `zettelMemory` 服务读取主插件；主插件未加载时面板会提示，不会报错。dsh-go 里写记忆由 `zettel_write` 工具完成，不依赖内置文件工具。原 `记忆管理` 按钮在 Android 上仍可能因 `xdg-open` 无效。
 
 ## 配置优先级
 
@@ -144,7 +151,9 @@ v1.1.0 只对升级后新产生的轮次生效。`.state.json` 里的旧水位�
 - 只有注入内容、没有用户发言的会话，会推进水位（记 `applied: 0`），避免每次点整理都重读它的日志。
 - 页面数据走本插件注册的 HTTP 前缀路由 `/memory-plugin/api`（auth 为 required），不依赖 Typert Remote 生成。**必须是 handler 路由，不能是 resource 路由**：resource 只服务 GET/HEAD，其它方法在进插件代码之前就被 webserver 以 405 拒掉（`packages/host/webserver/src/index.ts:820`）。
 - 模型调用走 `ctx.llm.prepareCall()` + `stream()`，一个会话一次调用，不建独立会话。**派发时必须把 `prepared.config` 原样带回去**：句柄按 `provider / model / reasoningEffort / temperature / maxTokens / stop` 逐字段比对（`packages/llm/llm/src/call-config.ts:66`），少带一个适配器补出来的默认档就会被判「config changed」拒掉。
-- 宿主只要求 `webServer` 可选：`ctx.inject(['webServer'])`，没有它插件仍可用于注入。
+- 模型工具通过 `ctx.tools.register()` 注册四个普通 ToolDefinition：`zettel_status`、`zettel_read`、`zettel_write`、`zettel_consolidate`。为了保持零依赖、无构建，没有在代码里 import `@deepseek-ai/dsh-tools`，参数和输出 schema 都是普通 JSON Schema。工具在宿主进程内读写记忆库，所以不受会话工作区的写入限制；写入仍走 `applyOps()` 的路径、大小、敏感信息和 allowDelete 校验。记忆关闭时 `zettel_write` / `zettel_consolidate` 返回错误；整理运行中 `zettel_write` 拒绝写入，避免和后台整理并发改库。
+- 宿主向其他插件暴露 `ctx.provide('zettelMemory', { status, consolidate, cancel })`，dsh-go 原生面板用它读取状态和触发整理。主插件没有安装时，原生面板显示提示。
+- 宿主只要求 `webServer` 和 `tools` 可选：分别用 `ctx.inject(['webServer'])`、`ctx.inject(['tools'])`，没有它们插件仍可用于注入或原生面板。
 
 ## 验证状态（2026-12-29）
 
@@ -152,6 +161,10 @@ v1.1.0 只对升级后新产生的轮次生效。`.state.json` 里的旧水位�
 
 | 项 | 证据 |
 |---|---|
+| v1.3.0 工具 | 隔离 profile 中用探针读到 `zettel_consolidate`、`zettel_read`、`zettel_status`、`zettel_write` 四个工具和 `zettelMemory` 服务；真实调用 `zettel_write` 写出 `projects/probe.md`，`zettel_read` 读回，`zettel_status` / `zettel_consolidate` 返回正常 |
+| v1.3.0 原生面板 | 官方 `check.mjs --load` 通过；加载真实 dsh-go 桥接后 `/dsh-go/v1/contributions` 显示 `local-zettel` 的 `state: ok`、`issues: []`，面板 `memory` 为 ready/live，状态条 `memory-status` 为 ready |
+| v1.3.0 单测 | 当前 Node 24.22.3 上 `npm test` 22 条全部通过（含工具、面板数据与动作） |
+| v1.3.0 正式 profile | `plugin_manager` 安装后返回 `application: applied`；当前会话出现四个记忆工具，`zettel_status` 返回 `memoryDir: /root/.dsh/memory`，记忆库已创建；`local-zettel` 已通过 `dsh plugin` 加入 enabled bundle 列表 |
 | v1.2.0 版本门禁 | `engines.dsh` 改为 `^0.2.3-alpha.3 || ^0.3.0-rc.2`；DSH 兼容性评估对 `0.2.3-alpha.4` 与 `0.3.0-rc.2` 均通过，对 `0.4.0` 仍拒绝 |
 | v1.2.0 隔离加载 | 在临时 `DSH_HOME` 的 web profile 中 link 本插件并启动 DSH `0.3.0-rc.2`；插件加载成功，生成 `$DSH_HOME/memory/profile.md`、`preferences.md`、`.state.json`；未改动本机 App 的正式 profile |
 | 安装 | `application: applied`，侧栏条目与主面板条目在运行时插槽里可见且 active |
@@ -179,7 +192,7 @@ v1.1.0 只对升级后新产生的轮次生效。`.state.json` 里的旧水位�
 | 最近天数 | 按最后一条事件时间过滤，创建很久但最近用过的会话不会被跳过（单测） |
 | 端到端 | 假会话 + 假模型跑 `runConsolidation`：写盘、水位推进、第二次只剩助手回复时不重复提取（单测） |
 
-单测用 `node test/consolidate.test.mjs`（15 条，含端到端）；v1.2.0 修改后在当前 Node 24.22.3 上 15/15 通过。未验证：0.3.0-rc.2 的会话注入端到端、记忆页在 0.3.0-rc.2 Web UI 的实际渲染（无浏览器控制，无法目视）。组件已在页面里注册成功，用户截图确认页面能渲染；但模型下拉里的真实供应商列表、思考强度下拉、改动后的视觉对比、390px 窄窗表现未目视确认。
+单测用 `npm test`（Node 24.22.3 上 22 条，含工具、面板数据/动作和原有整理端到端）。未验证：0.3.0-rc.2 的真实会话注入端到端（没有真实模型调用）、记忆页在 0.3.0-rc.2 Web UI 的实际渲染，以及原生面板在 dsh-go Flutter 界面里的目视效果（桥接贡献清单已验证）；模型下拉里的真实供应商列表、思考强度下拉、视觉对比和窄窗表现仍未目视确认。
 
 ## 整理用的模型怎么选
 
@@ -202,10 +215,12 @@ v1.1.0 只对升级后新产生的轮次生效。`.state.json` 里的旧水位�
 - 注入一次不刷新：本轮写的记忆本轮看不到；换来的是缓存不丢。
 - 手动触发会漏整理：不点就不积累；注入块里的「上次整理」行让模型可以在会话收尾提一句。
 - 整理每个会话一次模型调用，不建完整 agent：结果可预期、失败隔离到单个会话。为了补上「读后写」，每次调用都带全库正文；库很大时输入会变长，超过 160k 字符的条目会退化成只给路径和标题的清单。
+- `zettel_write` 允许模型直接改记忆库，这是有意加的能力。「只在用户明确要求时写」靠注入规则和工具描述约束，程序层只强制路径、大小、敏感信息、开关和并发限制，不能判断模型是否理解了用户意图。
+- dsh-go 原生面板只复刻状态查看、整理/取消、刷新和条目预览，设置项仍在 Web 记忆页。
 
 ## 说在最后
 
-本项目几乎全部工作由 Agent 完成。LLM 为 `DeepSeek-V4.1-Flash`，Harness 为 DSH `v0.2.3-alpha.3`（v1.0.1 修复时运行在 `v0.2.3-alpha.4`；v1.1.0 的整理改造在 `v0.2.3-alpha.4` 上开发与单测）。两个会话完成工作，一个出设计稿 MD 文件，一个 Coding。这种方法可节约 token 用量并提高完成质量。
+本项目几乎全部工作由 Agent 完成。LLM 为 `DeepSeek-V4.1-Flash`，Harness 为 DSH `v0.2.3-alpha.3`（v1.0.1 修复时运行在 `v0.2.3-alpha.4`；v1.1.0 的整理改造在 `v0.2.3-alpha.4` 上开发与单测；v1.3.0 的工具和原生面板在 `v0.3.0-rc.2` 与 dsh-go 上验证）。两个会话完成工作，一个出设计稿 MD 文件，一个 Coding。这种方法可节约 token 用量并提高完成质量。
 
 感谢 RikkaHub 的作者 [@re-ovo](https://github.com/re-ovo)。本项目的原理几乎全部来自 [RikkaHub](https://github.com/rikkahub/rikkahub) 的记忆功能。
 

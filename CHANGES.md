@@ -1,5 +1,25 @@
 # 变更记录
 
+## v1.3.0 — 2026-12-29
+
+### 模型工具
+
+- 新增四个模型工具：`zettel_status`、`zettel_read`、`zettel_write`、`zettel_consolidate`。工具用普通 ToolDefinition 注册，不引入 `@deepseek-ai/dsh-tools` 依赖，插件仍保持零依赖、无构建。
+- `zettel_write` 支持 append、write、str_replace、delete、rename，直接复用 `applyOps()` 的路径、单条目大小、敏感信息、新类目与 allowDelete 校验；写入在宿主进程内执行，不受会话 workspace-write 的限制。
+- 记忆关闭时拒绝写和整理；整理运行中拒绝写，避免和后台整理并发改库。整理工具遇到超过单次字符上限时返回 `needs-confirm`，由模型向用户确认后带 `confirm: true` 重试。
+- 注入里的读取规则改为使用 `zettel_read` / `zettel_status`，写入规则改为使用 `zettel_write`，不再让模型用内置 `read` / `write` / `edit` / `glob` 改记忆库；增量与省略提示也改为 `zettel_status`。
+
+### 服务与 dsh-go 原生界面
+
+- 宿主通过 `ctx.provide('zettelMemory', { status, consolidate, cancel })` 暴露服务，其他插件可复用。
+- 新增 `dsh-go-plugin/`（npm 包名 `local-zettel`，版本 0.1.0）：声明 dsh-go 原生面板 `memory`（「对话详情 → 插件」与「全部功能」）和输入框上方的「记忆」入口；面板显示启用状态、条目/类目数、上次整理、条目预览和最近记录，支持整理（大整理二次确认）、取消整理和刷新。
+- 原生面板通过 `zettelMemory` 读取主插件；主插件未加载时显示提示而不报错。完整设置仍在 Web 记忆页。
+
+### 测试
+
+- 单测从 15 条增至 22 条，新增工具参数/执行、真实库写入与敏感信息拒绝、原生面板视图/数据/二次确认测试。
+- 在临时 DSH_HOME 的 0.3.0-rc.2 引擎中验证工具注册、真实工具调用、`zettelMemory` 服务和 dsh-go 桥接贡献清单。
+
 ## v1.2.0 — 2026-12-29
 
 ### 兼容性

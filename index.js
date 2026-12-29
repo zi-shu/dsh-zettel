@@ -19,17 +19,21 @@ import os from 'node:os'
 import { estimateConsolidation, runConsolidation } from './lib/consolidate.js'
 import { projectModelCatalog, readModelCatalog } from './lib/catalog.js'
 import { migrateLibrary } from './lib/migrate.js'
+import { createMemoryTools } from './lib/tools.js'
 import {
   appendLog,
+  applyOps,
   buildInjection,
   categoryLabel,
   ensureLibrary,
   libraryRoot,
   listEntryPaths,
+  readEntry,
   readLog,
   readSettings,
   readState,
   scanLibrary,
+  validateEntryPath,
   writeSettings,
   writeState,
 } from './lib/store.js'
@@ -40,9 +44,11 @@ export const inject = []
 
 const API_PREFIX = '/memory-plugin/api'
 /** Compared by the page so a hot-reloaded Client never reports on an old Host. */
-const PLUGIN_VERSION = '1.2.0'
+const PLUGIN_VERSION = '1.3.0'
 /** Upper bound for one JSON request body. */
 const MAX_BODY_BYTES = 262_144
+/** Upper bound for one tool read; entries are 8 KB by default, profile files can be larger. */
+const TOOL_READ_CHARS = 16_000
 /** Entry paths carried by one injected message, used to detect a grown catalog. */
 const MAX_TRACKED_PATHS = 400
 /** Entry paths named in one delta message. */
@@ -112,6 +118,32 @@ const LIMITS = {
   injectFileChars: [200, 50000],
   singleEntryLimitBytes: [1024, 65536],
   logRetain: [20, 2000],
+}
+
+function summarizeLastResult(result) {
+  if (result === null || result === undefined) return null
+  return {
+    at: result.at ?? null,
+    outcome: result.outcome ?? null,
+    succeeded: result.succeeded ?? 0,
+    skipped: result.skipped ?? 0,
+    failureCount: Array.isArray(result.failures) ? result.failures.length : 0,
+    remaining: result.remaining ?? 0,
+    rejectedSensitive: result.rejectedSensitive ?? 0,
+    fatal: result.fatal ?? null,
+  }
+}
+
+function summarizeEstimate(estimate) {
+  if (estimate === null || typeof estimate !== 'object') return undefined
+  return {
+    sessions: estimate.sessions ?? 0,
+    planned: estimate.planned ?? 0,
+    chars: estimate.chars ?? 0,
+    names: Array.isArray(estimate.names) ? estimate.names : [],
+    unreadable: Array.isArray(estimate.unreadable) ? estimate.unreadable.length : 0,
+    quiet: Array.isArray(estimate.quiet) ? estimate.quiet.length : 0,
+  }
 }
 
 function dshHome() {
@@ -334,7 +366,7 @@ export function apply(ctx, rawConfig) {
       '记忆库自上次注入后新增了条目：',
       ...shown,
     ]
-    if (added.length > shown.length) lines.push(`（还有 ${added.length - shown.length} 条，用 glob 列全库）`)
+    if (added.length > shown.length) lines.push(`（还有 ${added.length - shown.length} 条，用 zettel_status 列全库）`)
     lines.push('', '涉及用户本人、历史决定或既往项目的问题，先 read 相关条目再回答。', '</memory_update>')
     return lines.join('\n')
   }
@@ -685,5 +717,92 @@ export function apply(ctx, rawConfig) {
       auth: 'required',
       handler,
     }), 'memory.http-api')
+  })
+
+  // ---------------------------------------------------------------- model tools
+
+  const toolStatus = async () => {
+    const full = await statusPayload()
+    return {
+      enabled: full.enabled,
+      memoryDir: full.memoryDir,
+      entryCount: full.entryCount,
+      categories: full.categories,
+      entries: full.entries.map(entry => entry.path),
+      entriesTruncated: Math.max(0, full.entryCount - full.entries.length),
+      lastConsolidatedAt: full.lastConsolidatedAt,
+      lastResult: summarizeLastResult(full.lastResult),
+      run: full.run,
+      model: full.model.source === 'unresolved' ? '' : `${full.model.provider}/${full.model.model}`,
+      defaultModel: full.defaultModel,
+    }
+  }
+
+  const toolRead = async (rel) => {
+    await ready
+    const validated = validateEntryPath(rel, { requireSlugCategory: false })
+    if (!validated.ok) return `读取失败：${validated.reason}`
+    const body = await readEntry(root, validated.rel)
+    if (body === undefined) return '读取失败：文件不存在'
+    if (body.length <= TOOL_READ_CHARS) return body
+    return `${body.slice(0, TOOL_READ_CHARS)}\n（已截断，共 ${body.length} 字符）`
+  }
+
+  const toolWrite = async (ops) => {
+    await ready
+    if (config.enabled === false) return { error: 'memory-disabled', message: '记忆已关闭，不写入。' }
+    if (controller.abort !== null) {
+      return { error: 'consolidation-running', message: '记忆整理正在运行，完成后再写。' }
+    }
+    return applyOps(root, ops, config)
+  }
+
+  const toolConsolidate = async (confirm) => {
+    if (config.enabled === false) {
+      return { started: false, reason: 'disabled', message: '记忆已关闭，无法整理。' }
+    }
+    const outcome = await startRun(confirm)
+    const messages = {
+      started: '已开始整理，后台继续；用 zettel_status 查看进度。',
+      'needs-confirm': '待整理内容超过单次上限；向用户确认后再调用并传 confirm=true。',
+      'nothing-pending': '没有待整理的会话。',
+      'already-running': '已经在整理中。',
+      'no-model': '没有可用的默认模型，无法整理。',
+      'no-session-query': '当前宿主缺少 sessionQuery 服务，无法整理。',
+      disabled: '记忆已关闭，无法整理。',
+    }
+    const result = {
+      started: outcome.started,
+      reason: outcome.reason ?? null,
+      message: messages[outcome.reason] ?? (outcome.started ? messages.started : '整理没有开始。'),
+    }
+    if (outcome.estimate !== undefined) result.estimate = summarizeEstimate(outcome.estimate)
+    return result
+  }
+
+  ctx.inject(['tools'], (scoped) => {
+    for (const tool of createMemoryTools({
+      status: toolStatus,
+      read: toolRead,
+      write: toolWrite,
+      consolidate: toolConsolidate,
+    })) {
+      scoped.effect(() => scoped.tools.register(tool), `memory: ${tool.name}`)
+    }
+  })
+
+  // The dsh-go native panel and any other Host plugin can use the same
+  // operations without going through the authenticated HTTP route.
+  ctx.provide('zettelMemory', {
+    status: statusPayload,
+    consolidate: async (options = {}) => {
+      if (config.enabled === false) return { started: false, reason: 'disabled' }
+      return startRun(options?.confirm === true)
+    },
+    cancel: () => {
+      if (controller.abort === null) return { cancelled: false }
+      controller.abort.abort(new Error('user cancelled'))
+      return { cancelled: true }
+    },
   })
 }
