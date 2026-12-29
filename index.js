@@ -40,7 +40,7 @@ export const inject = []
 
 const API_PREFIX = '/memory-plugin/api'
 /** Compared by the page so a hot-reloaded Client never reports on an old Host. */
-const PLUGIN_VERSION = '1.1.0'
+const PLUGIN_VERSION = '1.2.0'
 /** Upper bound for one JSON request body. */
 const MAX_BODY_BYTES = 262_144
 /** Entry paths carried by one injected message, used to detect a grown catalog. */

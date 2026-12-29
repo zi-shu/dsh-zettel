@@ -1,6 +1,6 @@
 {
   "name": "dsh-zettel",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Local Markdown memory library: one injected catalog per session, on-demand reads, manual whole-library consolidation.",
@@ -26,7 +26,7 @@
     "LICENSE"
   ],
   "engines": {
-    "dsh": "^0.2.3-alpha.3"
+    "dsh": "^0.2.3-alpha.3 || ^0.3.0-rc.2"
   },
   "license": "AGPL-3.0-only",
   "dsh": {

@@ -2,13 +2,13 @@
 
 本地 Markdown 记忆库插件。每个会话开始时注入一份记忆清单，模型按需读条目；写入口径只在用户明确要求时触发；整库积累由侧栏「记忆」页手动整理。
 
-编写时间：2026-12-10；v1.0.1 修复：2026-12-11（DSH 0.2.3-alpha.3 起供应商目录改到 `modelController.catalog()`）；v1.1.0：2026-12-13（按轮增量、全库正文判重、思考强度）；改名：2026-12-13
+编写时间：2026-12-10；v1.0.1 修复：2026-12-11（DSH 0.2.3-alpha.3 起供应商目录改到 `modelController.catalog()`）；v1.1.0：2026-12-13（按轮增量、全库正文判重、思考强度）；改名：2026-12-13；v1.2.0：2026-12-29（兼容 DSH 0.3.0-rc.2）
 
 名字取自卡片盒（Zettelkasten）：一个事实一张卡，注入的清单就是卡片目录。机制与 RikkaHub 的记忆功能同源，出处在文末注明。
 
 ## 安装
 
-要求 DSH `^0.2.3-alpha.3`。包里没有依赖、没有构建步骤，`index.js` 与 `client.js` 就是发布物。
+要求 DSH `^0.2.3-alpha.3 || ^0.3.0-rc.2`。包里没有依赖、没有构建步骤，`index.js` 与 `client.js` 就是发布物。
 
 - 仓库地址：`install_bundle` 传 `https://github.com/zi-shu/dsh-zettel.git`。
 - 安装包：从 [Releases](https://github.com/zi-shu/dsh-zettel/releases) 下载最新的 `.tgz`，用它的绝对路径或 HTTPS 地址安装。资产页面列出该包的字节数与 SHA-256。
@@ -20,6 +20,7 @@
 
 | 插件 | DSH | 整理模型下拉 |
 |---|---|---|
+| v1.2.0 | `0.3.0-rc.2`（加载验证）；功能同 v1.1.0；保留 0.2.3 系列 | 同 v1.1.0 |
 | v1.1.0 | 同 v1.0.1；思考强度依赖目录里的 `reasoning`，缺这个字段时只显示「跟随模型默认」 | 同 v1.0.1 |
 | v1.0.1 | `0.2.3-alpha.4`（实测）；`0.2.3-alpha.3` 走新接口、更早版本走旧接口兜底（这两段未在真机实测，旧接口分支有单测） | 优先 `modelController.catalog()`，缺该服务时退回 `sessionController.modelCatalog()` |
 | v1.0.0 | 只在 `≤ 0.2.3-alpha.2` 有意义（未实测）；`0.2.3-alpha.3` 起目录读不到 | 只认 `sessionController.modelCatalog()` |
@@ -27,6 +28,8 @@
 老版本的 DSH 不需要留在 v1.0.0：v1.0.1 向下兼容，缺 `modelController` 时自动走旧接口，`engines.dsh` 也与 v1.0.0 相同。只有 DSH `≤ 0.2.3-alpha.2` 且坚持不换插件版本时，1.0.0 才和 1.0.1 等价。
 
 DSH `0.2.3-alpha.3` 把供应商目录从会话控制器搬到设置控制器（Remote 命名空间 `session.modelCatalog` → `models.catalog`）。升级 DSH 后如果下拉变空、页面提示「读不到供应商目录」，就是撞上这次迁移，换 v1.0.1。
+
+DSH `0.3.0-rc.2` 仍提供本插件使用的宿主接口（`agent/pre-step`、`sessionQuery`、`llm.prepareCall`、`modelController.catalog`、`webServer`）；v1.2.0 只放宽 `engines.dsh` 并做回归验证，功能代码与 v1.1.0 相同。
 
 ## 它做什么
 
@@ -76,6 +79,10 @@ $DSH_HOME/memory/
 | 设置（四组） | 整理、注入、存储、安全 |
 
 侧栏图标上有角标：有失败会话或正在运行时显示数量。
+
+### dsh-go
+
+dsh-go 的对话界面是 Flutter 原生界面，不渲染 Harness Web 客户端插槽；侧栏「记忆」页和「记忆整理」按钮只出现在 Web UI。dsh-go 中宿主侧的会话注入仍然有效，需要整理时请通过 Harness Web UI 的记忆页或插件接口。`记忆管理` 依赖 `xdg-open`，在 Android 上可能无效。
 
 ## 配置优先级
 
@@ -139,12 +146,14 @@ v1.1.0 只对升级后新产生的轮次生效。`.state.json` 里的旧水位�
 - 模型调用走 `ctx.llm.prepareCall()` + `stream()`，一个会话一次调用，不建独立会话。**派发时必须把 `prepared.config` 原样带回去**：句柄按 `provider / model / reasoningEffort / temperature / maxTokens / stop` 逐字段比对（`packages/llm/llm/src/call-config.ts:66`），少带一个适配器补出来的默认档就会被判「config changed」拒掉。
 - 宿主只要求 `webServer` 可选：`ctx.inject(['webServer'])`，没有它插件仍可用于注入。
 
-## 验证状态（2026-12-13）
+## 验证状态（2026-12-29）
 
 已实测：
 
 | 项 | 证据 |
 |---|---|
+| v1.2.0 版本门禁 | `engines.dsh` 改为 `^0.2.3-alpha.3 || ^0.3.0-rc.2`；DSH 兼容性评估对 `0.2.3-alpha.4` 与 `0.3.0-rc.2` 均通过，对 `0.4.0` 仍拒绝 |
+| v1.2.0 隔离加载 | 在临时 `DSH_HOME` 的 web profile 中 link 本插件并启动 DSH `0.3.0-rc.2`；插件加载成功，生成 `$DSH_HOME/memory/profile.md`、`preferences.md`、`.state.json`；未改动本机 App 的正式 profile |
 | 安装 | `application: applied`，侧栏条目与主面板条目在运行时插槽里可见且 active |
 | 注入 | 本会话收到 `source.kind = 'memory'` 的合成用户消息，位置在用户消息之后 |
 | 不重复注入 | 同一会话第二次 pre-step 不再插入 |
@@ -170,7 +179,7 @@ v1.1.0 只对升级后新产生的轮次生效。`.state.json` 里的旧水位�
 | 最近天数 | 按最后一条事件时间过滤，创建很久但最近用过的会话不会被跳过（单测） |
 | 端到端 | 假会话 + 假模型跑 `runConsolidation`：写盘、水位推进、第二次只剩助手回复时不重复提取（单测） |
 
-单测用 `node test/consolidate.test.mjs`（15 条，含端到端）。未验证：记忆页的实际渲染效果（无浏览器控制，无法目视）。组件已在页面里注册成功，用户截图确认页面能渲染；但模型下拉里的真实供应商列表、思考强度下拉、改动后的视觉对比、390px 窄窗表现未目视确认。
+单测用 `node test/consolidate.test.mjs`（15 条，含端到端）；v1.2.0 修改后在当前 Node 24.22.3 上 15/15 通过。未验证：0.3.0-rc.2 的会话注入端到端、记忆页在 0.3.0-rc.2 Web UI 的实际渲染（无浏览器控制，无法目视）。组件已在页面里注册成功，用户截图确认页面能渲染；但模型下拉里的真实供应商列表、思考强度下拉、改动后的视觉对比、390px 窄窗表现未目视确认。
 
 ## 整理用的模型怎么选
 
