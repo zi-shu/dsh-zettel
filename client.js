@@ -18,7 +18,7 @@ window.__ModuleLoader__.load({
     const API = '/memory-plugin/api'
     const PANEL_ID = 'memory'
     /** Must match the Host's `PLUGIN_VERSION`; a mismatch means the Host was not reloaded. */
-    const HOST_VERSION = '1.1.0'
+    const HOST_VERSION = '1.3.0'
 
     const ZH = {
       panel: '记忆',
